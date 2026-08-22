@@ -56,3 +56,10 @@ uv run python -m unittest discover -s tests -v
 ```
 
 既定設定は checkout 直下の `config/` を参照します。特殊な配置で実行する場合は `BOKICCIO_POC_ROOT` でプロジェクトルートを明示できます。各 CLI の `--config` がある場合はそちらが優先です。
+
+## License
+
+Copyright 2026 Chihiro Kaneko.
+
+Apache License 2.0 の下で利用できます。詳細は [LICENSE](LICENSE) を参照してください。
+本ソフトウェアまたは派生物を配布する場合は、[NOTICE](NOTICE) に記載された帰属表示を保持してください。

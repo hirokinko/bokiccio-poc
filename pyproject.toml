@@ -3,6 +3,10 @@ name = "bokiccio-poc"
 version = "0.1.0"
 description = "Python PoCs and reference implementations for Bokiccio ingestion workflows"
 readme = "README.md"
+authors = [
+    { name = "Chihiro Kaneko" },
+]
+license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = [
     "google-api-python-client>=2.0",
