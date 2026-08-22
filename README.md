@@ -1,0 +1,58 @@
+# bokiccio-poc
+
+Bokiccio の automated ingestion を検証するための Python PoC / reference implementation 集です。
+Gmail、EML、Google Drive、カード明細、証券取引通知、デビット通知、レシート OCR の検証コードを uv プロジェクトとして整理しています。
+
+このリポジトリは最終的な Bokiccio 本体ではありません。検証済みの入力・抽出・変換挙動を保持し、Go 実装へ移植するための参照実装として扱います。
+
+## Privacy-safe sample data
+
+`config/` と `tests/` に含まれる勘定科目、加盟店、銘柄、支払方法、レシート内容は公開用の架空・匿名化データです。実際の口座、保有銘柄、購読先、会員番号、取引履歴、credential は含めません。OAuth client JSON、token、service account key、取得したメール・レシート画像・API cache はリポジトリ外で管理してください。
+
+## Setup
+
+```bash
+uv sync
+```
+
+初回の `uv sync` で `uv.lock` が生成されます。依存関係を確定した後は `uv.lock` も version control に含める想定です。
+
+Python は 3.11 以降を対象にし、`.python-version` では 3.13 を指定しています。
+
+## Commands
+
+```bash
+uv run bokiccio-poc-gmail-export --help
+uv run bokiccio-poc-eml-body --help
+uv run bokiccio-poc-drive-download --help
+uv run bokiccio-poc-jaccs-csv --help
+uv run bokiccio-poc-check-jaccs --help
+uv run bokiccio-poc-matsui-email --help
+uv run bokiccio-poc-olive-email --help
+uv run bokiccio-poc-receipt-ocr --help
+```
+
+詳細な使用方法は `docs/` を参照してください。
+
+## Tests
+
+外部 API を呼ばない単体テストは次で実行できます。
+
+```bash
+uv run python -m unittest discover -s tests -v
+```
+
+## Layout
+
+```text
+.
+├── pyproject.toml
+├── uv.lock                  # 初回 uv sync で生成
+├── config/                 # PoC 用の勘定科目・変換設定
+├── docs/
+├── src/
+│   └── bokiccio_poc/       # PoC 本体と CLI entry points
+└── tests/
+```
+
+既定設定は checkout 直下の `config/` を参照します。特殊な配置で実行する場合は `BOKICCIO_POC_ROOT` でプロジェクトルートを明示できます。各 CLI の `--config` がある場合はそちらが優先です。

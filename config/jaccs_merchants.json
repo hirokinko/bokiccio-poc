@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "compatible_keys": [
+    [
+      "SAMPLE_SUBSCRIPTION",
+      "SAMPLE_SUBSCRIPTION_POINTS"
+    ]
+  ],
+  "rules": [
+    {
+      "patterns": [
+        "SAMPLE SUBSCRIPTION POINTS"
+      ],
+      "key": "SAMPLE_SUBSCRIPTION_POINTS",
+      "payee": "サンプル定期購入",
+      "account": "費用:その他:ポイント"
+    },
+    {
+      "patterns": [
+        "SAMPLE SUBSCRIPTION"
+      ],
+      "amounts": [
+        330
+      ],
+      "days": [
+        1,
+        31
+      ],
+      "key": "SAMPLE_SUBSCRIPTION",
+      "payee": "サンプル定期購入",
+      "account": "費用:定期購入"
+    },
+    {
+      "patterns": [
+        "SAMPLE SUBSCRIPTION",
+        "サンプル定期購入"
+      ],
+      "key": "SAMPLE_SUBSCRIPTION",
+      "payee": "サンプル定期購入",
+      "account": "費用:定期購入"
+    },
+    {
+      "patterns": [
+        "SAMPLE CLOUD",
+        "サンプルクラウド"
+      ],
+      "key": "SAMPLE_CLOUD",
+      "payee": "サンプルクラウド",
+      "account": "費用:通信費"
+    },
+    {
+      "patterns": [
+        "SAMPLE SERVICE",
+        "サンプルサービス"
+      ],
+      "key": "SAMPLE_SERVICE",
+      "payee": "サンプルサービス",
+      "account": "費用:定期購入"
+    },
+    {
+      "patterns": [
+        "SAMPLE MARKET",
+        "サンプル市場"
+      ],
+      "key": "SAMPLE_MARKET",
+      "payee": "サンプル市場",
+      "account": "費用:食費"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.tmp/
+.DS_Store
+
+# Local credentials / tokens / secrets
+config/secret/
+*.credentials.json
+*-token.json
+
+# Private runtime data
+.env
+.env.*
+!.env.example
+local-data/
+downloads/
+exports/
+cache/
+*.eml
+
+# Common Google credential filenames
+*credentials.json
+client_secret*.json
+service-account*.json
+application_default_credentials.json

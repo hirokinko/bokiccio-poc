@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "expense_account": "費用:未設定",
+  "expense_account_candidates": [
+    {
+      "account": "費用:食費:食材費",
+      "description": "自炊に使う生鮮食品、調味料、主食、冷凍食品、加工食品"
+    },
+    {
+      "account": "費用:食費:飲み物",
+      "description": "水、お茶、コーヒー、清涼飲料、牛乳などの飲料"
+    },
+    {
+      "account": "費用:食費:間食費",
+      "description": "菓子、アイス、デザートなどの間食"
+    },
+    {
+      "account": "費用:食費:朝ご飯",
+      "description": "そのまま食べる朝食、朝食用の弁当や惣菜"
+    },
+    {
+      "account": "費用:食費:昼ご飯",
+      "description": "そのまま食べる昼食、昼食用の弁当や惣菜"
+    },
+    {
+      "account": "費用:食費:晩ご飯",
+      "description": "そのまま食べる夕食、夕食用の弁当や惣菜"
+    },
+    {
+      "account": "費用:食費:サプリメント",
+      "description": "栄養補助食品、プロテイン、サプリメント"
+    },
+    {
+      "account": "費用:雑貨:消耗品",
+      "description": "ティッシュ、洗剤、衛生用品など使用により消耗する雑貨"
+    },
+    {
+      "account": "費用:雑貨:日用品",
+      "description": "台所用品、生活用品など消耗品以外の日常使用品"
+    },
+    {
+      "account": "費用:医療費:薬代",
+      "description": "医薬品、治療目的の薬"
+    },
+    {
+      "account": "費用:エンタメ:雑誌",
+      "description": "雑誌"
+    },
+    {
+      "account": "費用:エンタメ:漫画",
+      "description": "漫画雑誌、漫画単行本、Webやアプリの漫画"
+    },
+    {
+      "account": "費用:エンタメ:レジャー",
+      "description": "レジャー施設、銭湯、博物館、美術館などのアクティビティ"
+    },
+    {
+      "account": "費用:未設定",
+      "description": "商品名や用途から他の候補を十分に判断できない場合"
+    }
+  ],
+  "payment_adjustment_account": "費用:その他:ポイント割引",
+  "tax_accounts": {
+    "8": "費用:税金:消費税:税率8％",
+    "10": "費用:税金:消費税:税率10％"
+  },
+  "included_tax_offset_account": "費用:その他:内税",
+  "default_credit_account": "資産:現金",
+  "payment_rules": [
+    {
+      "patterns": [
+        "電子決済A"
+      ],
+      "account": "資産:電子マネー:決済A"
+    },
+    {
+      "patterns": [
+        "デビット決済"
+      ],
+      "account": "資産:決済口座"
+    }
+  ]
+}
