@@ -35,6 +35,10 @@ uv run bokiccio-poc-receipt-ocr --help
 
 詳細な使用方法は `docs/` を参照してください。
 
+## Google Colab
+
+`colab/bokiccio_poc.ipynb` は、スマートフォンなどからレシート画像、JACCS CSV、Olive利用通知をアップロードしてtxnへ変換する実行用Notebookです。レシートモードではGoogle Cloudの認証とCloud Vision API、Vertex AI APIが必要です。
+
 ## Tests
 
 外部 API を呼ばない単体テストは次で実行できます。
