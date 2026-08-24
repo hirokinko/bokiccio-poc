@@ -18,6 +18,7 @@ dependencies = [
 
 [project.scripts]
 bokiccio-poc-check-jaccs = "bokiccio_poc.check_jaccs_txns:main"
+bokiccio-poc-bookwalker-email = "bokiccio_poc.bookwalker_email_to_txn:main"
 bokiccio-poc-eml-body = "bokiccio_poc.eml_body_export:main"
 bokiccio-poc-gmail-export = "bokiccio_poc.gmail_hourly_export:main"
 bokiccio-poc-drive-download = "bokiccio_poc.google_drive_prefix_download:main"

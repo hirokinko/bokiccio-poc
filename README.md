@@ -1,7 +1,7 @@
 # bokiccio-poc
 
 Bokiccio の automated ingestion を検証するための Python PoC / reference implementation 集です。
-Gmail、EML、Google Drive、カード明細、証券取引通知、デビット通知、レシート OCR の検証コードを uv プロジェクトとして整理しています。
+Gmail、EML、Google Drive、カード明細、電子書籍購入通知、証券取引通知、デビット通知、レシート OCR の検証コードを uv プロジェクトとして整理しています。
 
 このリポジトリは最終的な Bokiccio 本体ではありません。検証済みの入力・抽出・変換挙動を保持し、Go 実装へ移植するための参照実装として扱います。
 
@@ -27,6 +27,7 @@ uv run bokiccio-poc-eml-body --help
 uv run bokiccio-poc-drive-download --help
 uv run bokiccio-poc-jaccs-csv --help
 uv run bokiccio-poc-check-jaccs --help
+uv run bokiccio-poc-bookwalker-email --help
 uv run bokiccio-poc-matsui-email --help
 uv run bokiccio-poc-olive-email --help
 uv run bokiccio-poc-receipt-ocr --help

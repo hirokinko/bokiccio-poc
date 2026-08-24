@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "transaction_name": "Bookwalker",
+  "default_expense_account": "費用:電子書籍",
+  "tax_account": "費用:税金:消費税",
+  "coin_account": "費用:値引き:ポイント",
+  "payment_accounts": {
+    "クレジットカード": "負債:クレジットカード"
+  },
+  "title_rules": []
+}
