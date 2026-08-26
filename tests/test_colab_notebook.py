@@ -31,6 +31,10 @@ class ColabNotebookTest(unittest.TestCase):
         self.assertIn('REF = "main"', self.source)
         self.assertIn('PROCESSING_MODE = "receipt"', self.source)
         self.assertIn("bokiccio_poc.vision_receipt_to_txn", self.source)
+        self.assertIn(
+            "auth.authenticate_user(project_id=GOOGLE_CLOUD_PROJECT.strip())",
+            self.source,
+        )
         self.assertIn("bokiccio_poc.jaccs_csv_to_txn", self.source)
         self.assertIn("bokiccio_poc.olive_email_to_txn", self.source)
         self.assertIn("files.download", self.source)
