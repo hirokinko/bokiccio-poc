@@ -14,6 +14,7 @@ from bokiccio_poc.jaccs_common import (
     match_entries,
     read_ledger_entries,
     read_statement,
+    read_statement_data,
     render_transactions,
 )
 
@@ -197,6 +198,151 @@ class JaccsToolsTest(unittest.TestCase):
         rules_path.write_bytes('{"メモ": "設定"}'.encode("cp932"))
         with self.assertRaisesRegex(JaccsFormatError, "UTF-8"):
             load_merchant_rules(rules_path)
+
+
+    def test_reads_installment_schedule_separately_from_statement(self) -> None:
+        csv_path = self.write_csv(
+            "2026年10月度のご利用代金明細\n"
+            "ご利用年月日,ご利用店名/現地通貨額,ご利用者,支払開始年月,支払回数,今回何回目,ご利用金額（円）,今回のお支払金額（円）\n"
+            "2026/9/1,SAMPLE CLOUD,本人,2026/10,1,1,220,220\n"
+            "\n"
+            "お支払予定表\n"
+            "お支払い年月日,１回・２回・分割・ボーナス払,,,合計金額(円)\n"
+            "2026/11/27,12000,,,12000\n"
+            "2026/12/28,12000,,,12000\n"
+            "2027/1/27,12000,,,12000\n"
+            "2027/3/1,12000,,,12000\n"
+            "2027/3/29,12000,,,12000\n"
+            ",,,,\n"
+            "以降合計,,,,0\n"
+        )
+
+        data = read_statement_data(csv_path)
+
+        self.assertEqual(1, len(data.entries))
+        self.assertEqual(220, data.entries[0].amount)
+        self.assertEqual(5, len(data.planned_payments))
+        self.assertEqual([12000] * 5, [payment.amount for payment in data.planned_payments])
+        self.assertEqual("2026-11-27", data.planned_payments[0].due_on.isoformat())
+        self.assertEqual(7, data.planned_payments[0].line_number)
+        self.assertEqual(1, len(read_statement(csv_path)))
+
+
+    def test_check_cli_reports_planned_payments_without_making_them_missing(self) -> None:
+        csv_path = self.write_csv(
+            "ご利用年月日,ご利用店名/現地通貨額,ご利用者,支払開始年月,支払回数,ご利用金額（円）\n"
+            "2026/9/1,SAMPLE CLOUD,本人,2026/10,1,220\n"
+            "お支払予定表\n"
+            "お支払い年月日,１回・２回・分割・ボーナス払,,,合計金額(円)\n"
+            "2026/11/27,12000,,,12000\n"
+            "2026/12/28,12000,,,12000\n"
+        )
+        ledger_path = self.root / "book.txn"
+        ledger_path.write_text(
+            "2026-09-01  'サンプルクラウド\n"
+            "    費用:通信費  220 JPY\n"
+            f"    {JACCS_ACCOUNT}\n",
+            encoding="utf-8",
+        )
+
+        completed = subprocess.run(
+            [sys.executable, "-m", "bokiccio_poc.check_jaccs_txns", str(csv_path), "--ledger", str(ledger_path)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(0, completed.returncode)
+        self.assertIn("PLANNED 2026-11-27 | JACCSカード引落予定 | 12,000 JPY", completed.stdout)
+        self.assertIn("PLANNED 2026-12-28 | JACCSカード引落予定 | 12,000 JPY", completed.stdout)
+        self.assertIn("missing=0 missing_amount=0 JPY", completed.stdout)
+        self.assertIn("planned=2 planned_amount=24,000 JPY", completed.stdout)
+
+
+    def test_check_cli_keeps_missing_exit_code_with_planned_payments(self) -> None:
+        csv_path = self.write_csv(
+            "ご利用年月日,ご利用店名/現地通貨額,ご利用者,支払開始年月,支払回数,ご利用金額（円）\n"
+            "2026/9/1,SAMPLE CLOUD,本人,2026/10,1,220\n"
+            "お支払予定表\n"
+            "お支払い年月日,１回・２回・分割・ボーナス払,,,合計金額(円)\n"
+            "2026/11/27,12000,,,12000\n"
+        )
+        ledger_path = self.root / "empty.txn"
+        ledger_path.write_text("", encoding="utf-8")
+
+        completed = subprocess.run(
+            [sys.executable, "-m", "bokiccio_poc.check_jaccs_txns", str(csv_path), "--ledger", str(ledger_path)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(1, completed.returncode)
+        self.assertIn("MISSING 2026-09-01", completed.stdout)
+        self.assertIn("PLANNED 2026-11-27", completed.stdout)
+        self.assertIn("missing=1", completed.stdout)
+        self.assertIn("planned=1", completed.stdout)
+
+
+    def test_txn_conversion_does_not_include_planned_payments(self) -> None:
+        csv_path = self.write_csv(
+            "ご利用年月日,ご利用店名/現地通貨額,ご利用者,支払開始年月,支払回数,ご利用金額（円）\n"
+            "2026/9/1,SAMPLE CLOUD,本人,2026/10,1,220\n"
+            "お支払予定表\n"
+            "お支払い年月日,１回・２回・分割・ボーナス払,,,合計金額(円)\n"
+            "2026/11/27,12000,,,12000\n"
+        )
+
+        completed = subprocess.run(
+            [sys.executable, "-m", "bokiccio_poc.jaccs_csv_to_txn", str(csv_path)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertEqual(0, completed.returncode)
+        self.assertIn("220 JPY", completed.stdout)
+        self.assertNotIn("12000", completed.stdout)
+        self.assertNotIn("2026-11-27", completed.stdout)
+
+
+    def test_rejects_invalid_installment_schedule(self) -> None:
+        statement = (
+            "ご利用年月日,ご利用店名/現地通貨額,ご利用者,支払開始年月,支払回数,ご利用金額（円）\n"
+            "2026/9/1,SAMPLE CLOUD,本人,2026/10,1,220\n"
+            "お支払予定表\n"
+        )
+        cases = (
+            (
+                "お支払い年月日,１回・２回・分割・ボーナス払\n2026/11/27,12000\n",
+                "合計金額.*列がありません",
+            ),
+            (
+                "お支払い年月日,予定,,,合計金額(円)\n2026/11/27,12000\n",
+                "列数が不足",
+            ),
+            (
+                "お支払い年月日,予定,,,合計金額(円)\n2026/11/27,12000,,,invalid\n",
+                "円金額を解釈できません",
+            ),
+            (
+                "お支払い年月日,予定,,,合計金額(円)\n2026/11/27,12000,,,0\n",
+                "正の整数",
+            ),
+            (
+                "お支払い年月日,予定,,,合計金額(円)\ninvalid,12000,,,12000\n",
+                "お支払予定日を解釈できません",
+            ),
+            (
+                "お支払い年月日,予定,,,合計金額(円)\n2026/13/27,12000,,,12000\n",
+                "お支払予定日を解釈できません",
+            ),
+        )
+        for schedule, message in cases:
+            with self.subTest(message=message):
+                csv_path = self.write_csv(statement + schedule)
+                with self.assertRaisesRegex(JaccsFormatError, message):
+                    read_statement_data(csv_path)
 
 
 if __name__ == "__main__":

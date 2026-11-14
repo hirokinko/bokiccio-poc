@@ -14,14 +14,17 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
+from typing import Iterable
 
 from .paths import config_path
-from typing import Iterable
 
 
 JACCS_ACCOUNT = "負債:クレジットカード:カードA"
 UNKNOWN_ACCOUNT = "費用:その他:使途不明金"
 DEFAULT_RULES_PATH = config_path("jaccs_merchants.json")
+PLANNED_SECTION = "お支払予定表"
+PLANNED_DATE_HEADER = "お支払い年月日"
+PLANNED_TOTAL_HEADER = "合計金額(円)"
 DATE_RE = re.compile(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})")
 TXN_HEADER_RE = re.compile(r"(?m)^(\d{4}-\d{2}-\d{2})\s+(.+)$")
 
@@ -77,6 +80,19 @@ class StatementEntry:
 
 
 @dataclass(frozen=True)
+class ScheduledPayment:
+    due_on: date
+    amount: int
+    line_number: int
+
+
+@dataclass(frozen=True)
+class StatementData:
+    entries: tuple[StatementEntry, ...]
+    planned_payments: tuple[ScheduledPayment, ...]
+
+
+@dataclass(frozen=True)
 class LedgerEntry:
     used_on: date
     payee: str
@@ -109,7 +125,10 @@ def _parse_date(value: str) -> date | None:
     match = DATE_RE.fullmatch(value.strip())
     if not match:
         return None
-    return date(*(int(part) for part in match.groups()))
+    try:
+        return date(*(int(part) for part in match.groups()))
+    except ValueError:
+        return None
 
 
 def _parse_yen(value: str, *, path: Path, line_number: int) -> int:
@@ -125,8 +144,8 @@ def _parse_yen(value: str, *, path: Path, line_number: int) -> int:
     return int(amount)
 
 
-def read_statement(path: str | Path) -> list[StatementEntry]:
-    """確定・未確定どちらのJACCS CSVからも利用明細を読み取る。"""
+def read_statement_data(path: str | Path) -> StatementData:
+    """JACCS CSVから利用明細と、存在する場合はお支払予定表を読み取る。"""
 
     csv_path = Path(path)
     rows = list(csv.reader(io.StringIO(_read_csv_text(csv_path), newline="")))
@@ -144,8 +163,20 @@ def read_statement(path: str | Path) -> list[StatementEntry]:
     except (StopIteration, ValueError) as exc:
         raise JaccsFormatError(f"必要な列が見つかりません: {csv_path}") from exc
 
+    planned_section_index = next(
+        (
+            index
+            for index, row in enumerate(rows[header_index + 1 :], start=header_index + 1)
+            if row and unicodedata.normalize("NFKC", row[0]).strip() == PLANNED_SECTION
+        ),
+        None,
+    )
+    statement_end = planned_section_index if planned_section_index is not None else len(rows)
     entries: list[StatementEntry] = []
-    for row_index, row in enumerate(rows[header_index + 1 :], start=header_index + 2):
+    for row_index, row in enumerate(
+        rows[header_index + 1 : statement_end],
+        start=header_index + 2,
+    ):
         if not row:
             continue
         used_on = _parse_date(row[0])
@@ -164,7 +195,74 @@ def read_statement(path: str | Path) -> list[StatementEntry]:
 
     if not entries:
         raise JaccsFormatError(f"利用明細が見つかりません: {csv_path}")
-    return entries
+
+    planned_payments: list[ScheduledPayment] = []
+    if planned_section_index is not None:
+        planned_header_index = next(
+            (
+                index
+                for index, row in enumerate(
+                    rows[planned_section_index + 1 :],
+                    start=planned_section_index + 1,
+                )
+                if row
+                and unicodedata.normalize("NFKC", row[0]).strip() == PLANNED_DATE_HEADER
+            ),
+            None,
+        )
+        if planned_header_index is None:
+            raise JaccsFormatError(f"お支払予定表のヘッダーが見つかりません: {csv_path}")
+        planned_headers = [
+            unicodedata.normalize("NFKC", item).strip() for item in rows[planned_header_index]
+        ]
+        try:
+            planned_amount_index = planned_headers.index(PLANNED_TOTAL_HEADER)
+        except ValueError as exc:
+            raise JaccsFormatError(
+                f"お支払予定表に{PLANNED_TOTAL_HEADER}列がありません: {csv_path}"
+            ) from exc
+
+        for row_index, row in enumerate(
+            rows[planned_header_index + 1 :],
+            start=planned_header_index + 2,
+        ):
+            if not row or not any(item.strip() for item in row):
+                if planned_payments:
+                    break
+                continue
+            first_value = unicodedata.normalize("NFKC", row[0]).strip()
+            if first_value == "以降合計":
+                break
+            due_on = _parse_date(first_value)
+            if due_on is None:
+                raise JaccsFormatError(
+                    f"お支払予定日を解釈できません: {csv_path}:{row_index}: {row[0]!r}"
+                )
+            if planned_amount_index >= len(row):
+                raise JaccsFormatError(
+                    f"お支払予定表の列数が不足しています: {csv_path}:{row_index}"
+                )
+            amount = _parse_yen(
+                row[planned_amount_index],
+                path=csv_path,
+                line_number=row_index,
+            )
+            if amount <= 0:
+                raise JaccsFormatError(
+                    f"お支払予定金額は正の整数である必要があります: "
+                    f"{csv_path}:{row_index}: {amount}"
+                )
+            planned_payments.append(ScheduledPayment(due_on, amount, row_index))
+        if not planned_payments:
+            raise JaccsFormatError(f"お支払予定が見つかりません: {csv_path}")
+
+    return StatementData(tuple(entries), tuple(planned_payments))
+
+
+def read_statement(path: str | Path) -> list[StatementEntry]:
+    """確定・未確定どちらのJACCS CSVからも利用明細だけを読み取る。"""
+
+    return list(read_statement_data(path).entries)
 
 
 def _searchable(value: str) -> str:

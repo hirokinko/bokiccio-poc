@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "transaction_name": "Google Play",
+  "default_expense_account": "費用:その他:使途不明金",
+  "tax_account": "費用:税金:消費税:税率10％",
+  "included_tax_account": "費用:その他:内税",
+  "payment_accounts": {
+    "Visa-0000": "資産:決済口座"
+  },
+  "seller_rules": {
+    "Sample Comics A Inc.": {
+      "transaction_name": "サンプル漫画A",
+      "expense_account": "費用:電子書籍"
+    },
+    "Sample Comics B Inc.": {
+      "transaction_name": "サンプル漫画B",
+      "expense_account": "費用:電子書籍"
+    },
+    "Sample Comics C Inc.": {
+      "transaction_name": "サンプル漫画C",
+      "expense_account": "費用:電子書籍"
+    }
+  }
+}

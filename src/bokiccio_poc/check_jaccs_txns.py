@@ -12,7 +12,7 @@ from .jaccs_common import (
     load_merchant_rules,
     match_entries,
     read_ledger_entries,
-    read_statement,
+    read_statement_data,
 )
 
 
@@ -44,7 +44,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         rules = load_merchant_rules(args.rules)
-        statement = read_statement(args.csv)
+        statement_data = read_statement_data(args.csv)
+        statement = list(statement_data.entries)
         ledger = read_ledger_entries(args.ledger or [Path("txns")])
         result = match_entries(statement, ledger, date_window=args.date_window, rules=rules)
     except (JaccsFormatError, OSError) as exc:
@@ -56,10 +57,18 @@ def main(argv: list[str] | None = None) -> int:
             f"MISSING {entry.used_on.isoformat()} | {entry.merchant} | "
             f"{entry.amount:,} JPY | CSV line {entry.line_number}"
         )
+    for payment in statement_data.planned_payments:
+        print(
+            f"PLANNED {payment.due_on.isoformat()} | JACCSカード引落予定 | "
+            f"{payment.amount:,} JPY | CSV line {payment.line_number}"
+        )
     missing_total = sum(entry.amount for entry in result.missing)
+    planned_total = sum(payment.amount for payment in statement_data.planned_payments)
     print(
         f"SUMMARY total={len(statement)} matched={len(result.matched)} "
-        f"missing={len(result.missing)} missing_amount={missing_total:,} JPY"
+        f"missing={len(result.missing)} missing_amount={missing_total:,} JPY "
+        f"planned={len(statement_data.planned_payments)} "
+        f"planned_amount={planned_total:,} JPY"
     )
     return 1 if result.missing else 0
 

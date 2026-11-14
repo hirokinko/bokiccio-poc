@@ -10,5 +10,13 @@
     "Sample Fund C": "資産:証券口座:投資信託:ファンドC",
     "Sample Fund D": "資産:証券口座:投資信託:ファンドD",
     "Sample Fund E": "資産:証券口座:投資信託:ファンドE"
-  }
+  },
+  "additional_debit_accounts": [
+    {
+      "account_type": "特定",
+      "settlement_type": "ポイント",
+      "fund_name": "Sample Fund A",
+      "debit_account": "資産:証券口座:特定:投資信託:ファンドA"
+    }
+  ]
 }

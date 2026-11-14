@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""指定したGmailラベルのメールを完了済みの1時間窓ごとに保存する。"""
+"""指定したGmailラベルのメールを1時間窓ごとに保存してアーカイブ・既読化する。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
-GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 STATE_VERSION = 1
 MESSAGE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -38,6 +38,7 @@ class WindowResult:
     candidate_count: int
     exported_ids: tuple[str, ...]
     existing_ids: tuple[str, ...]
+    archived_ids: tuple[str, ...]
 
 
 def local_timezone_name() -> str:
@@ -184,6 +185,14 @@ def save_state(
     )
 
 
+def _validate_token_scopes(credentials: Any, token_path: Path) -> None:
+    if not credentials.has_scopes([GMAIL_MODIFY_SCOPE]):
+        raise GmailExportError(
+            "OAuthトークンにgmail.modify権限がありません。"
+            f"トークンを削除して再認証してください: {token_path}"
+        )
+
+
 def build_gmail_service(credentials_path: Path, token_path: Path) -> Any:
     try:
         from google.auth.transport.requests import Request
@@ -198,14 +207,15 @@ def build_gmail_service(credentials_path: Path, token_path: Path) -> Any:
 
     credentials = None
     if token_path.exists():
-        credentials = Credentials.from_authorized_user_file(token_path, [GMAIL_READONLY_SCOPE])
+        credentials = Credentials.from_authorized_user_file(token_path)
+        _validate_token_scopes(credentials, token_path)
     if not credentials or not credentials.valid:
         if credentials and credentials.expired and credentials.refresh_token:
             credentials.refresh(Request())
         else:
             flow = InstalledAppFlow.from_client_secrets_file(
                 credentials_path,
-                [GMAIL_READONLY_SCOPE],
+                [GMAIL_MODIFY_SCOPE],
             )
             credentials = flow.run_local_server(port=0)
         _atomic_write(token_path, credentials.to_json().encode("utf-8"))
@@ -280,6 +290,16 @@ def _decode_raw(raw: str) -> bytes:
         raise GmailExportError("Gmailのrawメッセージをbase64urlとして復元できません") from exc
 
 
+def archive_message(service: Any, *, user_id: str, message_id: str) -> None:
+    """メッセージからINBOXとUNREADラベルを外してアーカイブ・既読化する。"""
+
+    service.users().messages().modify(
+        userId=user_id,
+        id=message_id,
+        body={"removeLabelIds": ["INBOX", "UNREAD"]},
+    ).execute()
+
+
 def export_window(
     service: Any,
     *,
@@ -303,6 +323,7 @@ def export_window(
     os.chmod(window_dir, 0o700)
     exported_ids: list[str] = []
     existing_ids: list[str] = []
+    archived_ids: list[str] = []
 
     for message_id in message_ids:
         if not MESSAGE_ID_RE.fullmatch(message_id):
@@ -326,30 +347,32 @@ def export_window(
         metadata_path = window_dir / f"{message_id}.json"
         if eml_path.exists() and metadata_path.exists():
             existing_ids.append(message_id)
-            continue
+        else:
+            raw_message = service.users().messages().get(
+                userId=user_id,
+                id=message_id,
+                format="raw",
+            ).execute()
+            raw = raw_message.get("raw")
+            if not isinstance(raw, str):
+                raise GmailExportError(f"rawメッセージがありません: message={message_id}")
+            _atomic_write(eml_path, _decode_raw(raw))
+            _atomic_json(
+                metadata_path,
+                {
+                    "id": message_id,
+                    "thread_id": metadata.get("threadId"),
+                    "internal_date": internal_date,
+                    "received_at": _utc_iso(datetime.fromtimestamp(internal_date / 1000, UTC)),
+                    "label_ids": metadata.get("labelIds", []),
+                    "headers": _message_headers(metadata.get("payload", {})),
+                    "size_estimate": raw_message.get("sizeEstimate", metadata.get("sizeEstimate")),
+                },
+            )
+            exported_ids.append(message_id)
 
-        raw_message = service.users().messages().get(
-            userId=user_id,
-            id=message_id,
-            format="raw",
-        ).execute()
-        raw = raw_message.get("raw")
-        if not isinstance(raw, str):
-            raise GmailExportError(f"rawメッセージがありません: message={message_id}")
-        _atomic_write(eml_path, _decode_raw(raw))
-        _atomic_json(
-            metadata_path,
-            {
-                "id": message_id,
-                "thread_id": metadata.get("threadId"),
-                "internal_date": internal_date,
-                "received_at": _utc_iso(datetime.fromtimestamp(internal_date / 1000, UTC)),
-                "label_ids": metadata.get("labelIds", []),
-                "headers": _message_headers(metadata.get("payload", {})),
-                "size_estimate": raw_message.get("sizeEstimate", metadata.get("sizeEstimate")),
-            },
-        )
-        exported_ids.append(message_id)
+        archive_message(service, user_id=user_id, message_id=message_id)
+        archived_ids.append(message_id)
 
     _atomic_json(
         window_dir / "manifest.json",
@@ -362,9 +385,15 @@ def export_window(
             "candidate_count": len(message_ids),
             "exported_ids": sorted(exported_ids),
             "existing_ids": sorted(existing_ids),
+            "archived_ids": sorted(archived_ids),
         },
     )
-    return WindowResult(len(message_ids), tuple(exported_ids), tuple(existing_ids))
+    return WindowResult(
+        len(message_ids),
+        tuple(exported_ids),
+        tuple(existing_ids),
+        tuple(archived_ids),
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -407,6 +436,7 @@ def _run(args: argparse.Namespace, state_path: Path) -> int:
         raise GmailExportError(f"終了日時が開始日時より前です: {until.isoformat()} < {start.isoformat()}")
 
     total_exported = 0
+    total_archived = 0
     window_count = 0
     for window in iter_hour_windows(start, until, timezone):
         result = export_window(
@@ -418,6 +448,7 @@ def _run(args: argparse.Namespace, state_path: Path) -> int:
             window=window,
         )
         total_exported += len(result.exported_ids)
+        total_archived += len(result.archived_ids)
         window_count += 1
         save_state(
             state_path,
@@ -430,9 +461,12 @@ def _run(args: argparse.Namespace, state_path: Path) -> int:
         print(
             f"WINDOW {window.start.isoformat()}..{window.end.isoformat()} "
             f"candidates={result.candidate_count} exported={len(result.exported_ids)} "
-            f"existing={len(result.existing_ids)}"
+            f"existing={len(result.existing_ids)} archived={len(result.archived_ids)}"
         )
-    print(f"SUMMARY windows={window_count} exported={total_exported} next_start={_utc_iso(until)}")
+    print(
+        f"SUMMARY windows={window_count} exported={total_exported} "
+        f"archived={total_archived} next_start={_utc_iso(until)}"
+    )
     return 0
 
 
