@@ -5,6 +5,7 @@ import io
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from bokiccio_poc.googleplay_email_to_txn import (
 
 
 ORDER = "GPA.1111-2222-3333-44444"
+SPLIT_PAYMENT = "Google Play における残高: ￥100 Visa-0000: ￥260"
 ITEM = "50コイン (サンプル漫画A-サンプルアプリ)"
 
 
@@ -49,6 +51,17 @@ def html_body() -> str:
         "<table><tr><td>お支払い方法: </td><td><table><tr><td>Visa-0000</td></tr></table></td>"
         "</tr></table><div>Play ポイントを獲得しました</div><div>+1</div>"
         "<script>合計: ￥123</script></body></html>"
+    )
+
+
+def split_purchase_body(methods: str = SPLIT_PAYMENT) -> str:
+    return (
+        purchase_body()
+        .replace("Sample Comics A Inc.", "Sample Comics C Inc.")
+        .replace(ITEM, "360 サンプル漫画Cコイン (サンプル漫画C)")
+        .replace("￥50", "￥360")
+        .replace("消費税 ￥5", "消費税 ￥0")
+        .replace("Visa-0000", methods)
     )
 
 
@@ -94,6 +107,125 @@ class GooglePlayEmailToTxnTest(unittest.TestCase):
             "    資産:決済口座  -50 JPY\n",
             render_transactions(result.purchases, self.settings),
         )
+
+    def test_split_payment_plain_html_and_reversed_order(self) -> None:
+        plain = self._write_eml("split.eml", split_purchase_body())
+        html = self._write_eml(
+            "split-html.eml",
+            "<html><body>"
+            + "".join(f"<div>{line}</div>" for line in split_purchase_body().splitlines())
+            + "</body></html>",
+            html=True,
+        )
+        reversed_order = self._write_eml(
+            "reversed.eml",
+            split_purchase_body("Visa-0000: ￥260 Google Play における残高: ￥100"),
+        )
+        result = read_purchases([plain, html, reversed_order], self.settings)
+        self.assertEqual(1, result.selected_messages)
+        self.assertEqual(2, result.duplicate_messages)
+        self.assertEqual(
+            "2026-11-13  'サンプル漫画C\n"
+            f"    ; Google Play 注文番号: {ORDER} / Sample Comics C Inc.\n"
+            "    費用:電子書籍  360 JPY  ; 360 サンプル漫画Cコイン (サンプル漫画C)\n"
+            "    資産:電子マネー:GooglePlay  -100 JPY\n"
+            "    資産:決済口座  -260 JPY\n",
+            render_transactions(result.purchases, self.settings),
+        )
+
+    def test_split_payment_custom_accounts_and_priority(self) -> None:
+        purchase = parse_purchase_text(split_purchase_body(), Path("split.eml"), self.settings)
+        settings = replace(
+            self.settings,
+            payment_accounts={"Google Play における残高": "資産:残高", "Visa-0000": "負債:カード"},
+            payment_priority=("Visa-0000",),
+        )
+        rendered = render_transactions([purchase], settings)
+        self.assertIn("負債:カード  -260 JPY", rendered)
+        self.assertIn("資産:残高  -100 JPY", rendered)
+        self.assertLess(rendered.index("負債:カード"), rendered.index("資産:残高"))
+
+    def test_split_payment_amount_variants_and_zero_component(self) -> None:
+        cases = (
+            ("Google Play における残高: ￥100 Visa-0000: ￥1,260", 1360, [100, 1260]),
+            ("Google Play における残高: ￥360 Visa-0000: ￥0", 360, [360, 0]),
+            ("Google Play における残高: ￥0 Visa-0000: ￥360", 360, [0, 360]),
+            ("Google Play における残高: ￥360", 360, [360]),
+            ("Google Play における残高", 360, [360]),
+        )
+        for methods, total, expected in cases:
+            with self.subTest(methods=methods):
+                body = split_purchase_body(methods).replace("￥360", f"￥{total}")
+                purchase = parse_purchase_text(body, Path("split.eml"), self.settings)
+                self.assertEqual(expected, [payment.amount for payment in purchase.payments])
+                rendered = render_transactions([purchase], self.settings)
+                self.assertNotIn("  0 JPY", rendered)
+                self.assertNotIn("ポイント割引", rendered)
+                amounts = [int(line.split(" JPY")[0].split()[-1]) for line in rendered.splitlines() if " JPY" in line]
+                self.assertEqual(0, sum(amounts))
+
+    def test_split_payment_rejects_invalid_breakdowns(self) -> None:
+        cases = (
+            ("Google Play における残高: ￥100 Visa-0000: ￥259", "内訳の合計"),
+            ("Google Play における残高: ￥100 Visa-0000: ￥261", "内訳の合計"),
+            ("Google Play における残高: ￥100 PayPal: ￥260", "設定にない支払方法"),
+            ("Visa-0000: ￥100 Visa-0000: ￥260", "支払方法が重複"),
+            ("Google Play における残高: ￥-100 Visa-0000: ￥460", "支払内訳"),
+            ("Google Play における残高: ￥100 Visa-0000: ￥2,60", "支払内訳"),
+            ("Google Play における残高: ￥100 Visa-0000: $260", "支払内訳"),
+            ("Google Play における残高: ￥100 Visa-0000", "支払内訳"),
+            ("Google Play における残高: ￥100 Visa-0000: ￥260 余分な記載", "支払内訳"),
+            ("Google Play における残高: ￥100 Visa-0000: ￥260.5", "支払内訳"),
+        )
+        for methods, error in cases:
+            with self.subTest(methods=methods):
+                with self.assertRaisesRegex(GooglePlayTxnError, error):
+                    parse_purchase_text(split_purchase_body(methods), Path("invalid.eml"), self.settings)
+
+    def test_split_payment_changes_are_conflicting_duplicates(self) -> None:
+        first = self._write_eml("first.eml", split_purchase_body())
+        changed = self._write_eml(
+            "changed.eml", split_purchase_body("Google Play における残高: ￥90 Visa-0000: ￥270")
+        )
+        with self.assertRaisesRegex(GooglePlayTxnError, "同じ注文番号"):
+            read_purchases([first, changed], self.settings)
+
+    def test_payment_priority_settings_validation_and_omission(self) -> None:
+        config = json.loads(Path("config/googleplay_email_to_txn.json").read_text(encoding="utf-8"))
+        path = self.root / "priority.json"
+        del config["payment_priority"]
+        path.write_text(json.dumps(config), encoding="utf-8")
+        self.assertEqual((), load_settings(path).payment_priority)
+        for priority in (None, "Visa-0000", [""], [1], ["Visa-0000", "Visa-0000"], ["PayPal"]):
+            with self.subTest(priority=priority):
+                config["payment_priority"] = priority
+                path.write_text(json.dumps(config), encoding="utf-8")
+                with self.assertRaisesRegex(GooglePlayTxnError, "payment_priority"):
+                    load_settings(path)
+        config["payment_priority"] = ["Visa-0000", "Google Play における残高"]
+        path.write_text(json.dumps(config), encoding="utf-8")
+        settings = load_settings(path)
+        self.assertEqual(tuple(config["payment_priority"]), settings.payment_priority)
+
+    def test_invalid_split_payment_does_not_write_partial_results(self) -> None:
+        self._write_eml("valid.eml", purchase_body())
+        self._write_eml(
+            "invalid.eml", split_purchase_body("Google Play における残高: ￥100 Visa-0000: ￥250")
+        )
+        output = self.root / "output"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, main([str(self.root), "--output-dir", str(output)]))
+        self.assertFalse(output.exists())
+
+    def test_split_payment_preserves_tax(self) -> None:
+        body = split_purchase_body().replace("消費税 ￥0", "消費税 ￥33")
+        purchase = parse_purchase_text(body, Path("split.eml"), self.settings)
+        rendered = render_transactions([purchase], self.settings)
+        self.assertIn("費用:税金:消費税:税率10％  33 JPY", rendered)
+        self.assertIn("費用:その他:内税  -33 JPY", rendered)
+        self.assertIn("資産:電子マネー:GooglePlay  -100 JPY", rendered)
+        self.assertIn("資産:決済口座  -260 JPY", rendered)
+        self.assertNotIn("ポイント割引", rendered)
 
     def test_html_only_matches_plain_including_nested_tables(self) -> None:
         plain = self._write_eml("plain.eml")
@@ -170,6 +302,7 @@ class GooglePlayEmailToTxnTest(unittest.TestCase):
 
         config = json.loads(Path("config/googleplay_email_to_txn.json").read_text(encoding="utf-8"))
         config["payment_accounts"] = {"Visa-0000": "負債:カード"}
+        config.pop("payment_priority", None)
         config["seller_rules"]["別の購入元"] = {"transaction_name": "書籍店", "expense_account": "費用:本"}
         path = self.root / "custom.json"
         path.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")

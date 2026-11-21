@@ -5,7 +5,11 @@
   "tax_account": "費用:税金:消費税:税率10％",
   "included_tax_account": "費用:その他:内税",
   "payment_accounts": {
-    "Visa-0000": "資産:決済口座"
+    "Visa-0000": "資産:決済口座",
+    "Google Play における残高": "資産:電子マネー:GooglePlay",
+    "Google Play の残高": "資産:電子マネー:GooglePlay",
+    "Google Play 残高": "資産:電子マネー:GooglePlay",
+    "Google Play クレジット": "資産:電子マネー:GooglePlay"
   },
   "seller_rules": {
     "Sample Comics A Inc.": {
@@ -20,5 +24,12 @@
       "transaction_name": "サンプル漫画C",
       "expense_account": "費用:電子書籍"
     }
-  }
+  },
+  "payment_priority": [
+    "Google Play における残高",
+    "Google Play の残高",
+    "Google Play 残高",
+    "Google Play クレジット",
+    "Visa-0000"
+  ]
 }

@@ -52,12 +52,19 @@ class GooglePlaySettings:
     included_tax_account: str
     payment_accounts: dict[str, str]
     seller_rules: dict[str, SellerRule]
+    payment_priority: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class GooglePlayItem:
     title: str
     price: int
+
+
+@dataclass(frozen=True)
+class GooglePlayPayment:
+    method: str
+    amount: int
 
 
 @dataclass(frozen=True)
@@ -68,7 +75,7 @@ class GooglePlayPurchase:
     items: tuple[GooglePlayItem, ...]
     total: int
     tax: int
-    payment_method: str
+    payments: tuple[GooglePlayPayment, ...]
     source: Path = field(compare=False)
 
 
@@ -133,6 +140,17 @@ def load_settings(path: str | Path = DEFAULT_CONFIG_PATH) -> GooglePlaySettings:
         _nonempty_string(account, f"payment_accounts[{method!r}]")
         for method, account in raw_accounts.items()
     }
+    raw_priority = document.get("payment_priority", [])
+    if not isinstance(raw_priority, list):
+        raise GooglePlayTxnError("payment_priority は配列で指定してください")
+    payment_priority = tuple(
+        _normalize(_nonempty_string(method, "payment_priorityの支払方法"))
+        for method in raw_priority
+    )
+    if len(set(payment_priority)) != len(payment_priority):
+        raise GooglePlayTxnError("payment_priority の支払方法が重複しています")
+    if any(method not in accounts for method in payment_priority):
+        raise GooglePlayTxnError("payment_priority にpayment_accounts未登録の支払方法があります")
     raw_rules = document.get("seller_rules", {})
     if not isinstance(raw_rules, dict):
         raise GooglePlayTxnError("seller_rules はオブジェクトで指定してください")
@@ -156,6 +174,7 @@ def load_settings(path: str | Path = DEFAULT_CONFIG_PATH) -> GooglePlaySettings:
         ),
         payment_accounts=accounts,
         seller_rules=rules,
+        payment_priority=payment_priority,
     )
 
 
@@ -219,6 +238,34 @@ def _yen(value: str, source: Path) -> int:
     return int(match.group(1).replace(",", ""))
 
 
+def _parse_payments(
+    text: str, total: int, source: Path, settings: GooglePlaySettings
+) -> tuple[GooglePlayPayment, ...]:
+    if text in settings.payment_accounts:
+        return (GooglePlayPayment(text, total),)
+    if ":" not in text:
+        raise GooglePlayTxnError(f"設定にない支払方法です: {source}: {text!r}")
+    payment_re = re.compile(rf"([^:]+?)\s*:\s*({AMOUNT})(?=\s|$)")
+    payments: dict[str, GooglePlayPayment] = {}
+    remaining = text
+    while remaining:
+        match = payment_re.match(remaining)
+        if not match:
+            raise GooglePlayTxnError(f"支払内訳を解釈できません: {source}: {remaining!r}")
+        method, raw_amount, _amount = match.groups()
+        method = method.strip()
+        if method not in settings.payment_accounts:
+            raise GooglePlayTxnError(f"設定にない支払方法です: {source}: {method!r}")
+        if method in payments:
+            raise GooglePlayTxnError(f"支払内訳の支払方法が重複しています: {source}: {method!r}")
+        payments[method] = GooglePlayPayment(method, _yen(raw_amount, source))
+        remaining = remaining[match.end():].strip()
+    if sum(payment.amount for payment in payments.values()) != total:
+        raise GooglePlayTxnError(f"支払内訳の合計と注文合計が一致しません: {source}")
+    # 記載順に依存せず、同一注文の同一内訳を重複排除できるようにする。
+    return tuple(payments[method] for method in sorted(payments))
+
+
 def parse_purchase_text(
     text: str, source: Path, settings: GooglePlaySettings
 ) -> GooglePlayPurchase:
@@ -257,10 +304,9 @@ def parse_purchase_text(
         raise GooglePlayTxnError(f"商品価格の合計と注文合計が一致しません: {source}")
     if not 0 <= tax <= total:
         raise GooglePlayTxnError(f"内税額が注文合計の範囲外です: {source}")
-    if method not in settings.payment_accounts:
-        raise GooglePlayTxnError(f"設定にない支払方法です: {source}: {method!r}")
+    payments = _parse_payments(method, total, source, settings)
     return GooglePlayPurchase(
-        order_number, purchased_at, sellers[0], tuple(items), total, tax, method, source
+        order_number, purchased_at, sellers[0], tuple(items), total, tax, payments, source
     )
 
 
@@ -305,7 +351,13 @@ def render_transactions(
         if purchase.tax:
             lines.append(f"    {settings.tax_account}  {purchase.tax} JPY")
             lines.append(f"    {settings.included_tax_account}  -{purchase.tax} JPY")
-        lines.append(f"    {settings.payment_accounts[purchase.payment_method]}  {-purchase.total} JPY")
+        priorities = {method: index for index, method in enumerate(settings.payment_priority)}
+        for payment in sorted(
+            purchase.payments,
+            key=lambda value: (priorities.get(value.method, len(priorities)), value.method),
+        ):
+            if payment.amount or len(purchase.payments) == 1:
+                lines.append(f"    {settings.payment_accounts[payment.method]}  {-payment.amount} JPY")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
