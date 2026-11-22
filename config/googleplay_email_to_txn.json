@@ -5,31 +5,39 @@
   "tax_account": "費用:税金:消費税:税率10％",
   "included_tax_account": "費用:その他:内税",
   "payment_accounts": {
-    "Visa-0000": "資産:決済口座",
-    "Google Play における残高": "資産:電子マネー:GooglePlay",
+    "Visa-0001": "資産:銀行口座:サンプル銀行:普通預金",
     "Google Play の残高": "資産:電子マネー:GooglePlay",
+    "Google Play における残高": "資産:電子マネー:GooglePlay",
     "Google Play 残高": "資産:電子マネー:GooglePlay",
-    "Google Play クレジット": "資産:電子マネー:GooglePlay"
-  },
-  "seller_rules": {
-    "Sample Comics A Inc.": {
-      "transaction_name": "サンプル漫画A",
-      "expense_account": "費用:電子書籍"
-    },
-    "Sample Comics B Inc.": {
-      "transaction_name": "サンプル漫画B",
-      "expense_account": "費用:電子書籍"
-    },
-    "Sample Comics C Inc.": {
-      "transaction_name": "サンプル漫画C",
-      "expense_account": "費用:電子書籍"
-    }
+    "Google Play クレジット": "資産:電子マネー:GooglePlay",
+    "Play ポイント": "費用:その他:ポイント割引",
+    "Visa-0002": "負債:クレジットカード:サンプルカード"
   },
   "payment_priority": [
     "Google Play における残高",
     "Google Play の残高",
     "Google Play 残高",
     "Google Play クレジット",
-    "Visa-0000"
-  ]
+    "Visa-0001",
+    "Visa-0002"
+  ],
+  "point_exchange": {
+    "transaction_name": "Google Play ポイント交換",
+    "credit_account": "資産:電子マネー:GooglePlay",
+    "offset_account": "費用:その他:ポイント割引"
+  },
+  "seller_rules": {
+    "サンプル漫画株式会社": {
+      "transaction_name": "サンプル漫画",
+      "expense_account": "費用:エンタメ:漫画"
+    },
+    "Sample Digital Frontier Corporation": {
+      "transaction_name": "サンプルコミック",
+      "expense_account": "費用:エンタメ:漫画"
+    },
+    "サンプル書籍株式会社": {
+      "transaction_name": "サンプル書籍",
+      "expense_account": "費用:エンタメ:漫画"
+    }
+  }
 }

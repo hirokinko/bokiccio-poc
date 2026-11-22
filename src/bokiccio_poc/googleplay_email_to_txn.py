@@ -32,6 +32,15 @@ DETAIL_RE = re.compile(
     r"\(消費税\s+(.*?)\s+込み\)\s+お支払い方法\s*:\s*(.*?)\s*"
     r"(?=Play\s+ポイントを獲得しました|ご不明な点がありましたら、|$)"
 )
+POINT_EXCHANGE_MARKER = "Google Play ポイントを利用して、Play クレジットを獲得しました。"
+POINT_EXCHANGE_RE = re.compile(
+    re.escape(POINT_EXCHANGE_MARKER)
+    + r"\s+注文番号\s*:\s*(GPP\.[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{5})"
+    r"\s+注文日\s*:\s*(.*?)\s+アイテム\s+使用した Play ポイント\s+"
+    rf"({AMOUNT})\s+分の Google Play クレジット\s+"
+    r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)\s+有効期限\s*:\s*([0-9/]+)\s*"
+    r"(?=ご不明な点がありましたら、|$)"
+)
 
 
 class GooglePlayTxnError(RuntimeError):
@@ -45,6 +54,13 @@ class SellerRule:
 
 
 @dataclass(frozen=True)
+class PointExchangeSettings:
+    transaction_name: str
+    credit_account: str
+    offset_account: str
+
+
+@dataclass(frozen=True)
 class GooglePlaySettings:
     transaction_name: str
     default_expense_account: str
@@ -52,6 +68,7 @@ class GooglePlaySettings:
     included_tax_account: str
     payment_accounts: dict[str, str]
     seller_rules: dict[str, SellerRule]
+    point_exchange: PointExchangeSettings | None = None
     payment_priority: tuple[str, ...] = ()
 
 
@@ -80,8 +97,21 @@ class GooglePlayPurchase:
 
 
 @dataclass(frozen=True)
+class GooglePlayPointExchange:
+    order_number: str
+    purchased_at: datetime
+    credit: int
+    points_used: int
+    expires_at: datetime
+    source: Path = field(compare=False)
+
+
+GooglePlayTransaction = GooglePlayPurchase | GooglePlayPointExchange
+
+
+@dataclass(frozen=True)
 class ReadResult:
-    purchases: list[GooglePlayPurchase]
+    purchases: list[GooglePlayTransaction]
     selected_messages: int
     ignored_messages: int
     duplicate_messages: int
@@ -163,6 +193,16 @@ def load_settings(path: str | Path = DEFAULT_CONFIG_PATH) -> GooglePlaySettings:
             _nonempty_string(rule.get("transaction_name"), f"seller_rules[{seller!r}].transaction_name"),
             _nonempty_string(rule.get("expense_account"), f"seller_rules[{seller!r}].expense_account"),
         )
+    point_exchange = None
+    if "point_exchange" in document:
+        raw_exchange = document["point_exchange"]
+        if not isinstance(raw_exchange, dict):
+            raise GooglePlayTxnError("point_exchange はオブジェクトで指定してください")
+        point_exchange = PointExchangeSettings(
+            _nonempty_string(raw_exchange.get("transaction_name"), "point_exchange.transaction_name"),
+            _nonempty_string(raw_exchange.get("credit_account"), "point_exchange.credit_account"),
+            _nonempty_string(raw_exchange.get("offset_account"), "point_exchange.offset_account"),
+        )
     return GooglePlaySettings(
         transaction_name=_nonempty_string(document.get("transaction_name"), "transaction_name"),
         default_expense_account=_nonempty_string(
@@ -174,6 +214,7 @@ def load_settings(path: str | Path = DEFAULT_CONFIG_PATH) -> GooglePlaySettings:
         ),
         payment_accounts=accounts,
         seller_rules=rules,
+        point_exchange=point_exchange,
         payment_priority=payment_priority,
     )
 
@@ -268,9 +309,14 @@ def _parse_payments(
 
 def parse_purchase_text(
     text: str, source: Path, settings: GooglePlaySettings
-) -> GooglePlayPurchase:
+) -> GooglePlayTransaction:
     text = _normalize(text)
-    sellers = re.findall(r"Google Play\s+での\s+(.+?)\s+からの購入が完了しました。", text)
+    if POINT_EXCHANGE_MARKER in text:
+        return _parse_point_exchange(text, source, settings)
+    sellers = re.findall(
+        r"Google Play\s+での\s+(.+?)\s+からの(購入が完了しました|定期購入が更新されました)。",
+        text,
+    )
     details = list(DETAIL_RE.finditer(text))
     if len(sellers) != 1 or len(details) != 1:
         raise GooglePlayTxnError(f"注文明細の項目が不足・重複しているか未対応の形式です: {source}")
@@ -279,6 +325,16 @@ def parse_purchase_text(
         if len(re.findall(rf"{label}\s*:", text)) != 1:
             raise GooglePlayTxnError(f"項目が重複しています: {source}: {label}")
     order_number, raw_date, raw_items, raw_total, raw_tax, method = details[0].groups()
+    seller, purchase_kind = sellers[0]
+    if purchase_kind == "定期購入が更新されました":
+        # 更新通知のアカウント欄は注文日時に含めず、月額表示は今回の請求額として読む。
+        raw_date = re.sub(r"\s+お客様のアカウント\s*:\s*\S+$", "", raw_date)
+        subscription_item = re.fullmatch(rf"(.+?\s+{AMOUNT})/月\s+定期購入の自動更新", raw_items)
+        subscription_total = re.fullmatch(rf"({AMOUNT})/月", raw_total)
+        if subscription_item is None or subscription_total is None:
+            raise GooglePlayTxnError(f"定期購入の商品価格・月額合計を解釈できません: {source}")
+        raw_items = subscription_item.group(1)
+        raw_total = subscription_total.group(1)
     if not re.fullmatch(r"GPA\.[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{5}(?:\.\.[0-9]+)?", order_number):
         raise GooglePlayTxnError(f"注文番号を解釈できません: {source}: {order_number!r}")
     try:
@@ -306,12 +362,38 @@ def parse_purchase_text(
         raise GooglePlayTxnError(f"内税額が注文合計の範囲外です: {source}")
     payments = _parse_payments(method, total, source, settings)
     return GooglePlayPurchase(
-        order_number, purchased_at, sellers[0], tuple(items), total, tax, payments, source
+        order_number, purchased_at, seller, tuple(items), total, tax, payments, source
+    )
+
+
+def _parse_point_exchange(
+    text: str, source: Path, settings: GooglePlaySettings
+) -> GooglePlayPointExchange:
+    if settings.point_exchange is None:
+        raise GooglePlayTxnError(f"ポイント交換の設定がありません: {source}: point_exchange")
+    matches = list(POINT_EXCHANGE_RE.finditer(text))
+    if len(matches) != 1 or text.count(POINT_EXCHANGE_MARKER) != 1 or DETAIL_RE.search(text):
+        raise GooglePlayTxnError(f"ポイント交換の項目が不足・重複しているか未対応の形式です: {source}")
+    for label in ("注文番号", "注文日", "有効期限"):
+        if len(re.findall(rf"{label}\s*:", text)) != 1:
+            raise GooglePlayTxnError(f"項目が重複しています: {source}: {label}")
+    order_number, raw_date, raw_credit, _amount, raw_points, raw_expiry = matches[0].groups()
+    try:
+        purchased_at = datetime.strptime(raw_date, "%Y/%m/%d %H:%M:%S JST")
+        expires_at = datetime.strptime(raw_expiry, "%Y/%m/%d")
+    except ValueError as exc:
+        raise GooglePlayTxnError(f"ポイント交換のJST注文日時・有効期限を解釈できません: {source}") from exc
+    credit = _yen(raw_credit, source)
+    points_used = int(raw_points.replace(",", ""))
+    if credit <= 0 or points_used <= 0 or expires_at.date() < purchased_at.date():
+        raise GooglePlayTxnError(f"ポイント交換の金額・使用ポイント・有効期限が不正です: {source}")
+    return GooglePlayPointExchange(
+        order_number, purchased_at, credit, points_used, expires_at, source
     )
 
 
 def read_purchases(paths: Iterable[Path], settings: GooglePlaySettings) -> ReadResult:
-    purchases: dict[str, GooglePlayPurchase] = {}
+    purchases: dict[str, GooglePlayTransaction] = {}
     selected = ignored = duplicates = 0
     parser = BytesParser(policy=policy.default)
     for path in paths:
@@ -338,10 +420,23 @@ def read_purchases(paths: Iterable[Path], settings: GooglePlaySettings) -> ReadR
 
 
 def render_transactions(
-    purchases: Iterable[GooglePlayPurchase], settings: GooglePlaySettings
+    purchases: Iterable[GooglePlayTransaction], settings: GooglePlaySettings
 ) -> str:
     blocks: list[str] = []
     for purchase in sorted(purchases, key=lambda p: (p.purchased_at, p.order_number)):
+        if isinstance(purchase, GooglePlayPointExchange):
+            exchange = settings.point_exchange
+            if exchange is None:
+                raise GooglePlayTxnError("ポイント交換の設定がありません: point_exchange")
+            lines = [f"{purchase.purchased_at.date().isoformat()}  '{exchange.transaction_name}"]
+            lines.append(f"    ; Google Play 注文番号: {purchase.order_number} / ポイント交換")
+            lines.append(
+                f"    ; 使用ポイント: {purchase.points_used} / 有効期限: {purchase.expires_at:%Y/%m/%d}"
+            )
+            lines.append(f"    {exchange.credit_account}  {purchase.credit} JPY")
+            lines.append(f"    {exchange.offset_account}  {-purchase.credit} JPY")
+            blocks.append("\n".join(lines))
+            continue
         rule = settings.seller_rules.get(purchase.seller)
         name = rule.transaction_name if rule else settings.transaction_name
         account = rule.expense_account if rule else settings.default_expense_account
@@ -403,7 +498,7 @@ def main(argv: list[str] | None = None) -> int:
         write_new_file(destination, render_transactions(result.purchases, settings))
         print(
             f"SUMMARY transactions={len(result.purchases)} "
-            f"items={sum(len(p.items) for p in result.purchases)} "
+            f"items={sum(1 if isinstance(p, GooglePlayPointExchange) else len(p.items) for p in result.purchases)} "
             f"selected_messages={result.selected_messages} ignored_messages={result.ignored_messages} "
             f"duplicate_messages={result.duplicate_messages} output={destination}"
         )
