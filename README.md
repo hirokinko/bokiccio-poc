@@ -30,11 +30,12 @@ uv run bokiccio-poc-check-jaccs --help
 uv run bokiccio-poc-bookwalker-email --help
 uv run bokiccio-poc-googleplay-email --help
 uv run bokiccio-poc-matsui-email --help
+uv run bokiccio-poc-mcdonalds-email --help
 uv run bokiccio-poc-olive-email --help
 uv run bokiccio-poc-receipt-ocr --help
 ```
 
-詳細な使用方法は `docs/` を参照してください。移植範囲と差分確認結果は [スクリプト移植一覧](docs/script_port_inventory.md) に記載しています。
+各コマンドの詳細は `docs/` を参照してください。マクドナルドのモバイルオーダーについては [メール変換の説明書](docs/mcdonalds_email_to_txn.md) を参照してください。移植範囲と差分確認結果は [スクリプト移植一覧](docs/script_port_inventory.md) に記載しています。
 
 ## Tests
 

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -21,6 +20,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable
 
+from .eml_common import message_identity
 from .paths import config_path
 
 
@@ -364,7 +364,7 @@ def read_purchases(paths: Iterable[Path], settings: BookwalkerSettings) -> ReadR
         if not _is_target_message(message):
             ignored += 1
             continue
-        identity = str(message.get("Message-ID", "")).strip() or hashlib.sha256(raw_message).hexdigest()
+        identity = message_identity(message, raw_message)
         if identity in seen_messages:
             duplicates += 1
             continue

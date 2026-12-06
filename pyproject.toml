@@ -25,6 +25,7 @@ bokiccio-poc-gmail-export = "bokiccio_poc.gmail_hourly_export:main"
 bokiccio-poc-drive-download = "bokiccio_poc.google_drive_prefix_download:main"
 bokiccio-poc-jaccs-csv = "bokiccio_poc.jaccs_csv_to_txn:main"
 bokiccio-poc-matsui-email = "bokiccio_poc.matsui_email_to_txn:main"
+bokiccio-poc-mcdonalds-email = "bokiccio_poc.mcdonalds_email_to_txn:main"
 bokiccio-poc-olive-email = "bokiccio_poc.olive_email_to_txn:main"
 bokiccio-poc-receipt-ocr = "bokiccio_poc.vision_receipt_to_txn:main"
 

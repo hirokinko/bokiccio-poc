@@ -23,6 +23,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any, Iterable
 
+from .eml_common import message_identity
 from .paths import config_path
 
 
@@ -209,13 +210,6 @@ def find_eml_files(inputs: Iterable[Path]) -> list[Path]:
     return sorted(set(path.resolve() for path in found))
 
 
-def _message_identity(message: EmailMessage, raw_message: bytes) -> str:
-    message_id = str(message.get("Message-ID", "")).strip()
-    if message_id:
-        return f"message-id:{message_id}"
-    return f"sha256:{hashlib.sha256(raw_message).hexdigest()}"
-
-
 def _read_message(path: Path, parser: BytesParser) -> tuple[bytes, EmailMessage]:
     try:
         raw_message = path.read_bytes()
@@ -329,7 +323,7 @@ def read_trades(
         if not _is_target_message(message):
             ignored += 1
             continue
-        identity = _message_identity(message, raw_message)
+        identity = message_identity(message, raw_message)
         if identity in already_processed:
             processed += 1
             continue
@@ -362,7 +356,7 @@ def scan_target_identities(paths: Iterable[Path]) -> IdentityScanResult:
         if not _is_target_message(message):
             ignored += 1
             continue
-        identity = _message_identity(message, raw_message)
+        identity = message_identity(message, raw_message)
         if identity in seen:
             duplicates += 1
             continue
@@ -541,6 +535,27 @@ def recover_pending(state: dict[str, Any], state_path: Path) -> int:
     return message_count
 
 
+def commit_import(
+    state: dict[str, Any],
+    state_path: Path,
+    destination: Path,
+    content: str,
+    identities: Iterable[str],
+) -> None:
+    destination = destination.resolve()
+    if destination.exists():
+        raise MatsuiTxnError(f"出力ファイルが既に存在します: {destination}")
+    state["pending"] = {
+        "identities": list(identities),
+        "output": str(destination),
+        "content": content,
+        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+        "created_at": _utc_now_iso(),
+    }
+    save_import_state(state_path, state)
+    _complete_pending(state, state_path)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -604,18 +619,8 @@ def _run(args: argparse.Namespace, state_path: Path) -> int:
         raise MatsuiTxnError("松井証券の投資信託買付が見つかりません")
 
     destination = output_path(args.output_dir, datetime.now().astimezone()).resolve()
-    if destination.exists():
-        raise MatsuiTxnError(f"出力ファイルが既に存在します: {destination}")
     content = render_transactions(result.trades, settings)
-    state["pending"] = {
-        "identities": list(result.selected_identities),
-        "output": str(destination),
-        "content": content,
-        "content_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
-        "created_at": _utc_now_iso(),
-    }
-    save_import_state(state_path, state)
-    _complete_pending(state, state_path)
+    commit_import(state, state_path, destination, content, result.selected_identities)
     transaction_count = len({trade.occurred_on for trade in result.trades})
     print(
         f"SUMMARY transactions={transaction_count} postings={len(result.trades)} "
