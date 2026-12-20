@@ -9,9 +9,19 @@
     "Google Play における残高": "資産:電子マネー:GooglePlay",
     "Google Play の残高": "資産:電子マネー:GooglePlay",
     "Google Play 残高": "資産:電子マネー:GooglePlay",
-    "Google Play クレジット": "資産:電子マネー:GooglePlay"
+    "Google Play クレジット": "資産:電子マネー:GooglePlay",
+    "Play ポイント": "費用:その他:ポイント割引"
+  },
+  "point_exchange": {
+    "transaction_name": "Google Play ポイント交換",
+    "credit_account": "資産:電子マネー:GooglePlay",
+    "offset_account": "費用:その他:ポイント割引"
   },
   "seller_rules": {
+    "Sample Subscription Inc.": {
+      "transaction_name": "Sample Subscription Monthly",
+      "expense_account": "費用:定期購入"
+    },
     "Sample Comics A Inc.": {
       "transaction_name": "サンプル漫画A",
       "expense_account": "費用:電子書籍"

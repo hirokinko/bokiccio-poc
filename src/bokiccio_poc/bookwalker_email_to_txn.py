@@ -71,6 +71,7 @@ class BookwalkerPurchase:
     payment: int
     payment_account: str
     source: Path
+    possible_deposit: bool = False
 
 
 @dataclass(frozen=True)
@@ -293,7 +294,7 @@ def parse_purchase_text(
             pending_title = None
         elif name in {
             "商品合計金額", "消費税額", "お買い物金額合計",
-            "コイン利用(1コイン=1円)", "お支払合計", "決済日時", "お支払い方法",
+            "コイン利用(1コイン=1円)", "お支払合計", "決済日時", "購入日時", "お支払い方法",
         }:
             if name in totals:
                 raise BookwalkerTxnError(f"項目が重複しています: {source}: {name}")
@@ -305,7 +306,7 @@ def parse_purchase_text(
         raise BookwalkerTxnError(f"購入確定メールに商品がありません: {source}")
     required = (
         "商品合計金額", "消費税額", "お買い物金額合計",
-        "コイン利用(1コイン=1円)", "お支払合計", "決済日時", "お支払い方法",
+        "コイン利用(1コイン=1円)", "お支払合計", "お支払い方法",
     )
     missing = [name for name in required if name not in totals]
     if missing:
@@ -328,11 +329,21 @@ def parse_purchase_text(
     if total - coin_usage != payment:
         raise BookwalkerTxnError(f"お買い物金額合計とコイン利用がお支払合計と一致しません: {source}")
 
+    possible_deposit = (
+        payment > 0
+        and totals.get("お支払い方法") == "クレジットカード"
+        and "決済日時" not in totals
+        and "購入日時" in totals
+    )
+    date_field = "購入日時" if possible_deposit else "決済日時"
+    if date_field not in totals:
+        raise BookwalkerTxnError(f"購入確定メールの項目が不足しています: {source}: {date_field}")
+
     try:
-        purchased_at = datetime.strptime(totals["決済日時"], "%Y/%m/%d %H:%M")
+        purchased_at = datetime.strptime(totals[date_field], "%Y/%m/%d %H:%M")
     except ValueError as exc:
         raise BookwalkerTxnError(
-            f"決済日時を解釈できません: {source}: {totals['決済日時']!r}"
+            f"{date_field}を解釈できません: {source}: {totals[date_field]!r}"
         ) from exc
     payment_method = _normalize(totals["お支払い方法"])
     payment_account = settings.payment_accounts.get(payment_method)
@@ -347,6 +358,7 @@ def parse_purchase_text(
         payment=payment,
         payment_account=payment_account,
         source=source,
+        possible_deposit=possible_deposit,
     )
 
 
@@ -381,6 +393,8 @@ def render_transactions(
     blocks: list[str] = []
     for purchase in sorted(purchases, key=lambda value: (value.purchased_at, str(value.source))):
         lines = [f"{purchase.purchased_at.date().isoformat()}  '{settings.transaction_name}"]
+        if purchase.possible_deposit:
+            lines.append("    ; デポジットの可能性あり（購入日時で記録）")
         for item in purchase.items:
             lines.append(f"    {item.account}  {item.price} JPY  ; {item.display_name}")
         if purchase.tax:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
 
@@ -115,6 +116,31 @@ class BookwalkerEmailToTxnTest(unittest.TestCase):
             "    負債:決済サービス  -1100 JPY\n",
             render_transactions(result.purchases, self.settings),
         )
+
+    def test_card_purchase_without_settlement_date_uses_purchase_date(self) -> None:
+        body = purchase_body().replace("決済日時 : 2026/01/02 03:04", "購入日時 : 2026/01/03 01:02")
+        source = self._write_eml("card.eml", eml_bytes(body, subject="[BOOK☆WALKER] お支払い完了のお知らせ"))
+        result = read_purchases([source], self.settings)
+        purchase = result.purchases[0]
+        self.assertEqual(datetime(2026, 1, 3, 1, 2), purchase.purchased_at)
+        self.assertEqual(1100, purchase.payment)
+        rendered = render_transactions(result.purchases, self.settings)
+        self.assertIn("2026-01-03  'Bookwalker\n    ; デポジットの可能性あり（購入日時で記録）\n", rendered)
+
+        both_dates = body.replace("■購入日時", "■決済日時 : 2026/01/04 02:03\n■購入日時")
+        purchase = parse_purchase_text(both_dates, source, self.settings)
+        self.assertEqual(datetime(2026, 1, 4, 2, 3), purchase.purchased_at)
+        self.assertNotIn("デポジット", render_transactions([purchase], self.settings))
+
+        invalid = (
+            (body.replace("2026/01/03 01:02", "invalid"), "購入日時を解釈できません"),
+            (body.replace("■購入日時 : 2026/01/03 01:02\n", ""), "決済日時"),
+            (body.replace("クレジットカード", "PayPal"), "決済日時"),
+        )
+        for invalid_body, error in invalid:
+            with self.subTest(error=error):
+                with self.assertRaisesRegex(BookwalkerTxnError, error):
+                    parse_purchase_text(invalid_body, source, self.settings)
 
     def test_renders_multiple_items_and_coin_usage(self) -> None:
         body = purchase_body(

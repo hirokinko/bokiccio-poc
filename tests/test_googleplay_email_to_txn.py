@@ -10,6 +10,7 @@ from email.message import EmailMessage
 from pathlib import Path
 
 from bokiccio_poc.googleplay_email_to_txn import (
+    GooglePlayPointExchange,
     GooglePlayTxnError,
     find_eml_files,
     load_settings,
@@ -22,6 +23,7 @@ from bokiccio_poc.googleplay_email_to_txn import (
 
 
 ORDER = "GPA.1111-2222-3333-44444"
+EXCHANGE_ORDER = "GPP.1111-2222-3333-55555"
 SPLIT_PAYMENT = "Google Play における残高: ￥100 Visa-0000: ￥260"
 ITEM = "50コイン (サンプル漫画A-サンプルアプリ)"
 
@@ -62,6 +64,31 @@ def split_purchase_body(methods: str = SPLIT_PAYMENT) -> str:
         .replace("￥50", "￥360")
         .replace("消費税 ￥5", "消費税 ￥0")
         .replace("Visa-0000", methods)
+    )
+
+
+def exchange_body() -> str:
+    return (
+        "Google Play\n\n"
+        "Google Play ポイントを利用して、Play クレジットを獲得しました。\n\n"
+        f"注文番号: {EXCHANGE_ORDER}\n注文日: 2026/11/18 0:11:46 JST\n\n"
+        "アイテム 使用した Play ポイント\n\n"
+        "￥100 分の Google Play クレジット\n100\n\n有効期限: 2027/11/18\n\n"
+        "ご不明な点がありましたら、Google Play にお問い合わせください。\n"
+    )
+
+
+def subscription_body() -> str:
+    return (
+        "Google Play\n\nありがとうございました\n\n"
+        "Google Play での Sample Subscription Inc. からの定期購入が更新されました。 定期購入を管理\n\n"
+        f"注文番号: {ORDER}..55\n注文日: 2026/11/21 13:42:40 JST\n"
+        "お客様のアカウント: subscriber@example.invalid\n\n"
+        "アイテム 価格\n\nSample Subscription Monthly ￥640/月\n\n"
+        "定期購入の自動更新\n\n合計: ￥640/月\n\n（消費税 ￥58 込み）\n\n"
+        "お支払い方法:\n\nVisa-0000\n\nPlay ポイントを獲得しました\n+10\n\n"
+        "定期購入されると、解約されるまで自動的に上記の定期購入料金の請求が発生します。\n"
+        "ご不明な点がありましたら、Sample Subscription Inc. にお問い合わせください。\n"
     )
 
 
@@ -107,6 +134,276 @@ class GooglePlayEmailToTxnTest(unittest.TestCase):
             "    資産:決済口座  -50 JPY\n",
             render_transactions(result.purchases, self.settings),
         )
+
+    def test_subscription_plain_html_and_optional_account(self) -> None:
+        body = subscription_body()
+        plain = self._write_eml("subscription.eml", body)
+        html = self._write_eml(
+            "subscription-html.eml",
+            "<html><body>" + "".join(f"<div>{line}</div>" for line in body.splitlines()) + "</body></html>",
+            html=True,
+        )
+        no_account = self._write_eml(
+            "subscription-no-account.eml",
+            body.replace("お客様のアカウント: subscriber@example.invalid\n", ""),
+        )
+        result = read_purchases([plain, html, no_account], self.settings)
+        self.assertEqual(1, result.selected_messages)
+        self.assertEqual(2, result.duplicate_messages)
+        purchase = result.purchases[0]
+        self.assertEqual(f"{ORDER}..55", purchase.order_number)
+        self.assertEqual("2026-11-21T13:42:40", purchase.purchased_at.isoformat())
+        self.assertEqual("Sample Subscription Inc.", purchase.seller)
+        self.assertEqual(
+            "2026-11-21  'Sample Subscription Monthly\n"
+            f"    ; Google Play 注文番号: {ORDER}..55 / Sample Subscription Inc.\n"
+            "    費用:定期購入  640 JPY"
+            "  ; Sample Subscription Monthly\n"
+            "    費用:税金:消費税:税率10％  58 JPY\n"
+            "    費用:その他:内税  -58 JPY\n"
+            "    資産:決済口座  -640 JPY\n",
+            render_transactions(result.purchases, self.settings),
+        )
+
+    def test_subscription_continuation_with_sop_order_in_plain_and_html(self) -> None:
+        order = "SOP.1111-2222-3333-44444..55"
+        body = (
+            subscription_body()
+            .replace("Sample Subscription Inc. からの定期購入が更新されました。", "「Sample Seller Inc.」の定期購入を継続し、請求が発生しました。")
+            .replace("Sample Subscription Inc.", "Sample Seller Inc.")
+            .replace(f"{ORDER}..55", order)
+            .replace("Sample Subscription Monthly", "Sample Storage (開発元: Sample Developer)")
+        )
+        plain = self._write_eml("sop-plain.eml", body)
+        html = self._write_eml(
+            "sop-html.eml", "".join(f"<div>{line}</div>" for line in body.splitlines()), html=True,
+        )
+        result = read_purchases([plain, html], self.settings)
+        self.assertEqual(1, result.selected_messages)
+        self.assertEqual(1, result.duplicate_messages)
+        purchase = result.purchases[0]
+        self.assertEqual(order, purchase.order_number)
+        self.assertEqual("Sample Seller Inc.", purchase.seller)
+        self.assertEqual("Sample Storage (開発元: Sample Developer)", purchase.items[0].title)
+        self.assertEqual((640, 58), (purchase.total, purchase.tax))
+        with self.assertRaisesRegex(GooglePlayTxnError, "注文番号を解釈できません"):
+            parse_purchase_text(purchase_body().replace(ORDER, order), plain, self.settings)
+
+    def test_subscription_uses_seller_rules_and_keeps_each_renewal(self) -> None:
+        body = subscription_body().replace("Sample Subscription Inc.", "Sample Comics A Inc.")
+        first = self._write_eml("first.eml", body)
+        following = self._write_eml("following.eml", body.replace("..55", "..56"))
+        result = read_purchases([first, following], self.settings)
+        self.assertEqual(2, result.selected_messages)
+        self.assertEqual([f"{ORDER}..55", f"{ORDER}..56"], [p.order_number for p in result.purchases])
+        rendered = render_transactions(result.purchases, self.settings)
+        self.assertEqual(2, rendered.count("'サンプル漫画A"))
+        self.assertEqual(2, rendered.count("費用:電子書籍  640 JPY"))
+
+    def test_subscription_rejects_incomplete_or_inconsistent_details(self) -> None:
+        body = subscription_body()
+        invalid = (
+            body.replace("合計: ￥640/月", "合計: ￥641/月"),
+            body.replace("合計: ￥640/月", "合計: ￥640"),
+            body.replace("合計: ￥640/月", "合計: ￥640/年"),
+            body.replace("￥640/月", "￥640/年"),
+            body.replace("￥640/月", "￥6,40/月"),
+            body.replace("￥640/月", "￥-640/月"),
+            body.replace("￥640/月", "$640/月"),
+            body.replace("定期購入の自動更新", ""),
+            body.replace("（消費税 ￥58 込み）", ""),
+            body.replace("消費税 ￥58", "消費税 ￥641"),
+            body.replace("JST", "PST"),
+            body.replace("2026/11/21", "2026/11/31"),
+            body.replace("Visa-0000", "PayPal"),
+            body.replace("..55", "..invalid"),
+            body + "\n合計: ￥640/月",
+            body + body,
+        )
+        for text in invalid:
+            with self.subTest(text=text):
+                with self.assertRaises(GooglePlayTxnError):
+                    parse_purchase_text(text, Path("invalid-subscription.eml"), self.settings)
+        # 通常購入には月額更新形式を混ぜられない。
+        with self.assertRaises(GooglePlayTxnError):
+            parse_purchase_text(
+                body.replace("定期購入が更新されました。", "購入が完了しました。"),
+                Path("invalid-purchase.eml"), self.settings,
+            )
+
+    def test_subscription_cli_and_failure_atomicity(self) -> None:
+        self._write_eml("subscription.eml", subscription_body())
+        output = self.root / "output"
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(0, main([str(self.root), "--output-dir", str(output)]))
+        self.assertIn("transactions=1 items=1", stdout.getvalue())
+        self.assertEqual(1, len(list(output.glob("*.txn"))))
+        self._write_eml("invalid.eml", subscription_body().replace("合計: ￥640/月", "合計: ￥641/月"))
+        failed_output = self.root / "failed"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, main([str(self.root), "--output-dir", str(failed_output)]))
+        self.assertFalse(failed_output.exists())
+
+    def test_split_payment_preserves_tax_and_exchange_accounting(self) -> None:
+        exchange = self._write_eml("exchange.eml", exchange_body())
+        body = split_purchase_body().replace("消費税 ￥0", "消費税 ￥33")
+        body = body.replace("2026/11/13", "2026/11/19")
+        split = self._write_eml("split.eml", body)
+        result = read_purchases([exchange, split], self.settings)
+        rendered = render_transactions(result.purchases, self.settings)
+        self.assertEqual(1, rendered.count("費用:その他:ポイント割引"))
+        self.assertIn("費用:税金:消費税:税率10％  33 JPY", rendered)
+        self.assertIn("費用:その他:内税  -33 JPY", rendered)
+        credit_amounts = [int(line.split()[-2]) for line in rendered.splitlines() if line.strip().startswith("資産:電子マネー:GooglePlay ")]
+        self.assertEqual([100, -100], credit_amounts)
+
+    def test_point_exchange_plain_and_html_are_deduplicated(self) -> None:
+        plain = self._write_eml("exchange.eml", exchange_body())
+        html = self._write_eml(
+            "exchange-html.eml",
+            "<html><body>" + "".join(f"<div>{line}</div>" for line in exchange_body().splitlines())
+            + "</body></html>",
+            html=True,
+        )
+        result = read_purchases([plain, html], self.settings)
+        self.assertEqual(1, result.selected_messages)
+        self.assertEqual(1, result.duplicate_messages)
+        self.assertIsInstance(result.purchases[0], GooglePlayPointExchange)
+        self.assertEqual(
+            "2026-11-18  'Google Play ポイント交換\n"
+            f"    ; Google Play 注文番号: {EXCHANGE_ORDER} / ポイント交換\n"
+            "    ; 使用ポイント: 100 / 有効期限: 2027/11/18\n"
+            "    資産:電子マネー:GooglePlay  100 JPY\n"
+            "    費用:その他:ポイント割引  -100 JPY\n",
+            render_transactions(result.purchases, self.settings),
+        )
+
+    def test_exchange_and_credit_spending_do_not_double_count_points(self) -> None:
+        exchange = self._write_eml("exchange.eml", exchange_body())
+        for method in ("Google Play の残高", "Google Play 残高", "Google Play クレジット"):
+            with self.subTest(method=method):
+                body = purchase_body().replace("￥50", "￥100").replace("消費税 ￥5", "消費税 ￥9")
+                body = body.replace("Visa-0000", method).replace("2026/11/13", "2026/11/19")
+                spending = self._write_eml("spending.eml", body)
+                result = read_purchases([spending, exchange], self.settings)
+                rendered = render_transactions(result.purchases, self.settings)
+                blocks = rendered.strip().split("\n\n")
+                self.assertIn("'Google Play ポイント交換", blocks[0])
+                self.assertIn("'サンプル漫画A", blocks[1])
+                self.assertIn("費用:税金:消費税:税率10％  9 JPY", blocks[1])
+                self.assertIn("費用:その他:内税  -9 JPY", blocks[1])
+                self.assertEqual(1, rendered.count("費用:その他:ポイント割引"))
+                self.assertNotIn("資産:決済口座", rendered)
+                credit_amounts = [
+                    int(line.split()[-2]) for line in rendered.splitlines()
+                    if line.strip().startswith("資産:電子マネー:GooglePlay ")
+                ]
+                self.assertEqual([100, -100], credit_amounts)
+                for block in blocks:
+                    amounts = [int(line.split(" JPY")[0].split()[-1]) for line in block.splitlines() if " JPY" in line]
+                    self.assertEqual(0, sum(amounts))
+
+    def test_direct_point_spending_uses_configured_discount_account(self) -> None:
+        body = purchase_body().replace("Visa-0000", "Play ポイント")
+        purchase = parse_purchase_text(body, Path("spending.eml"), self.settings)
+        rendered = render_transactions([purchase], self.settings)
+        self.assertIn("費用:その他:ポイント割引  -50 JPY", rendered)
+        self.assertNotIn("資産:決済口座", rendered)
+        self.assertNotIn("資産:電子マネー:GooglePlay", rendered)
+
+    def test_exchange_settings_are_optional_and_customizable(self) -> None:
+        config = json.loads(Path("config/googleplay_email_to_txn.json").read_text(encoding="utf-8"))
+        del config["point_exchange"]
+        path = self.root / "config.json"
+        path.write_text(json.dumps(config), encoding="utf-8")
+        settings = load_settings(path)
+        self.assertIsNone(settings.point_exchange)
+        self.assertEqual(50, parse_purchase_text(purchase_body(), path, settings).total)
+        with self.assertRaisesRegex(GooglePlayTxnError, "ポイント交換の設定"):
+            parse_purchase_text(exchange_body(), path, settings)
+        config["point_exchange"] = {
+            "transaction_name": "交換",
+            "credit_account": "資産:クレジット",
+            "offset_account": "費用:ポイント",
+        }
+        path.write_text(json.dumps(config), encoding="utf-8")
+        settings = load_settings(path)
+        purchase = parse_purchase_text(exchange_body(), path, settings)
+        rendered = render_transactions([purchase], settings)
+        self.assertIn("'交換", rendered)
+        self.assertIn("資産:クレジット  100 JPY", rendered)
+        self.assertIn("費用:ポイント  -100 JPY", rendered)
+        with self.assertRaisesRegex(GooglePlayTxnError, "ポイント交換の設定"):
+            render_transactions([purchase], replace(settings, point_exchange=None))
+
+    def test_exchange_rejects_invalid_settings(self) -> None:
+        config = json.loads(Path("config/googleplay_email_to_txn.json").read_text(encoding="utf-8"))
+        defaults = config["point_exchange"]
+        for value in (None, False, [], {}, {**defaults, "transaction_name": ""},
+                      {**defaults, "credit_account": "資産:残高\n不正"},
+                      {**defaults, "offset_account": 10}):
+            with self.subTest(value=value):
+                config["point_exchange"] = value
+                path = self.root / "invalid-config.json"
+                path.write_text(json.dumps(config), encoding="utf-8")
+                with self.assertRaisesRegex(GooglePlayTxnError, "point_exchange"):
+                    load_settings(path)
+
+    def test_exchange_rejects_invalid_or_incomplete_details(self) -> None:
+        original = exchange_body()
+        invalid = (
+            original.replace(EXCHANGE_ORDER, ORDER),
+            original.replace("2026/11/18 0:11:46 JST", "2026/11/31 0:11:46 JST"),
+            original.replace("JST", "PST"),
+            original.replace("有効期限: 2027/11/18", "有効期限: 2026/11/17"),
+            original.replace("有効期限: 2027/11/18", "有効期限: 2027/02/30"),
+            original.replace("有効期限: 2027/11/18", ""),
+            original.replace("￥100", "￥0"),
+            original.replace("￥100", "￥-100"),
+            original.replace("￥100", "￥1,00"),
+            original.replace("￥100", "$100"),
+            original.replace("\n100\n", "\n0\n"),
+            original.replace("\n100\n", "\n-100\n"),
+            original.replace("\n100\n", "\n"),
+            original.replace("\n100\n", "\n100\n別のアイテム ￥200\n"),
+            original + f"注文番号: {EXCHANGE_ORDER}",
+            original + "有効期限: 2027/11/18",
+            original + exchange_body(),
+            original + purchase_body(),
+        )
+        for body in invalid:
+            with self.subTest(body=body):
+                with self.assertRaises(GooglePlayTxnError):
+                    parse_purchase_text(body, Path("invalid-exchange.eml"), self.settings)
+
+    def test_exchange_preserves_point_count_without_assuming_conversion_rate(self) -> None:
+        body = exchange_body().replace("￥100", "￥1,000").replace("\n100\n", "\n2,000\n")
+        exchange = parse_purchase_text(body, Path("exchange.eml"), self.settings)
+        self.assertEqual(1000, exchange.credit)
+        self.assertEqual(2000, exchange.points_used)
+
+    def test_conflicting_duplicate_exchanges_are_rejected(self) -> None:
+        first = self._write_eml("first.eml", exchange_body())
+        for body in (exchange_body().replace("￥100", "￥200"),
+                     exchange_body().replace("\n100\n", "\n200\n"),
+                     exchange_body().replace("有効期限: 2027/11/18", "有効期限: 2027/12/18")):
+            with self.subTest(body=body):
+                other = self._write_eml("other.eml", body)
+                with self.assertRaisesRegex(GooglePlayTxnError, "同じ注文番号"):
+                    read_purchases([first, other], self.settings)
+
+    def test_exchange_cli_writes_transaction_and_preserves_failure_atomicity(self) -> None:
+        self._write_eml("exchange.eml", exchange_body())
+        output_dir = self.root / "output"
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            self.assertEqual(0, main([str(self.root), "--output-dir", str(output_dir)]))
+        self.assertIn("transactions=1 items=1", stdout.getvalue())
+        self.assertEqual(1, len(list(output_dir.glob("*.txn"))))
+        self._write_eml("invalid.eml", exchange_body().replace("￥100", "￥0"))
+        failed_dir = self.root / "failed"
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, main([str(self.root), "--output-dir", str(failed_dir)]))
+        self.assertFalse(failed_dir.exists())
 
     def test_split_payment_plain_html_and_reversed_order(self) -> None:
         plain = self._write_eml("split.eml", split_purchase_body())
