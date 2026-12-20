@@ -31,6 +31,8 @@ uv run bokiccio-poc-bookwalker-email --help
 uv run bokiccio-poc-googleplay-email --help
 uv run bokiccio-poc-matsui-email --help
 uv run bokiccio-poc-mcdonalds-email --help
+uv run bokiccio-poc-yodobashi-email --help
+uv run bokiccio-poc-amazonpay-email --help
 uv run bokiccio-poc-olive-email --help
 uv run bokiccio-poc-receipt-ocr --help
 ```

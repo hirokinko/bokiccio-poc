@@ -20,6 +20,10 @@
 
 マクドナルドの注文確認 EML から商品明細、内税、請求額を抽出し、txn へ変換する CLI を追加しました。松井証券・BOOK☆WALKER・マクドナルドでメール識別処理を共用し、松井証券とマクドナルドでは txn 作成後の取り込み状態を記録します。[マクドナルドメール変換の説明書](mcdonalds_email_to_txn.md)
 
+## ヨドバシ・ドット・コムと Amazon Pay
+
+注文確認・請求通知の EML を Tackler txn へ変換します。同じ注文番号と明細を持つメールは1取引にまとめ、同じ番号で内容が異なる場合はエラーにします。[ヨドバシの利用手順](yodobashi_email_to_txn.md) · [Amazon Pay の利用手順](amazonpay_email_to_txn.md)
+
 ## 匿名化
 
 - 実口座・支店は `資産:決済口座`、カード識別子は `Visa-0000`、追加設定の購入元は `Sample Comics A/B/C Inc.` に置き換えています。
